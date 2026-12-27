@@ -16,6 +16,8 @@ pub enum ForecastError {
     InvalidBinaryLabel(u8),
     LengthMismatch,
     NonFiniteInput,
+    NumericalInstability,
+    LineSearchFailed,
     Linalg(LinalgError),
 }
 
@@ -32,6 +34,12 @@ impl fmt::Display for ForecastError {
             }
             ForecastError::LengthMismatch => write!(f, "feature and target lengths do not match"),
             ForecastError::NonFiniteInput => write!(f, "input contains NaN or Inf"),
+            ForecastError::NumericalInstability => {
+                write!(f, "invalid Newton descent direction")
+            }
+            ForecastError::LineSearchFailed => {
+                write!(f, "backtracking line search failed to decrease objective")
+            }
             ForecastError::Linalg(err) => write!(f, "{err}"),
         }
     }
@@ -190,6 +198,7 @@ impl LogisticModel {
             });
         }
 
+        let grad_tol = 1e-10_f64.max(1e-13 * ((total_pos + total_neg) as f64));
         let mut weights = vec![0.0; d];
         let mut iterations = 0usize;
         let mut hess_diag_weights = vec![0.0; x.rows()];
@@ -202,17 +211,19 @@ impl LogisticModel {
 
             for i in 0..x.rows() {
                 let p = sigmoid(logits[i]);
+                let q = sigmoid(-logits[i]);
                 let pos = pos_counts[i] as f64;
+                let neg = neg_counts[i] as f64;
                 let total = (u128::from(pos_counts[i]) + u128::from(neg_counts[i])) as f64;
-                grad_residuals[i] = total * p - pos;
-                hess_diag_weights[i] = total * p * (1.0 - p);
+                grad_residuals[i] = neg * p - pos * q;
+                hess_diag_weights[i] = total * p * q;
             }
 
             let mut grad = x.transpose_mat_vec(&grad_residuals)?;
             for (g, &w) in grad.iter_mut().zip(weights.iter()) {
                 *g += lambda * w;
             }
-            if l2_norm(&grad) <= 1e-10 {
+            if l2_norm(&grad) <= grad_tol {
                 break;
             }
 
@@ -223,12 +234,12 @@ impl LogisticModel {
             let step = solve_spd(&hess, &grad)?;
             let directional = dot(&grad, &step)?;
             if !directional.is_finite() || directional <= 0.0 {
-                break;
+                return Err(ForecastError::NumericalInstability);
             }
 
             let mut alpha = 1.0;
             let mut accepted = false;
-            for _ in 0..25 {
+            for _ in 0..30 {
                 for j in 0..d {
                     candidate[j] = weights[j] - alpha * step[j];
                 }
@@ -244,7 +255,7 @@ impl LogisticModel {
             }
             iterations = iter + 1;
             if !accepted {
-                break;
+                return Err(ForecastError::LineSearchFailed);
             }
         }
 

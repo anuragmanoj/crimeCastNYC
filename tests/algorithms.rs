@@ -71,6 +71,16 @@ fn logistic_fits_separable_data_and_handles_single_class() {
 }
 
 #[test]
+fn logistic_handles_extreme_class_imbalance_without_cancellation() {
+    let x = Matrix::from_vec(2, 1, vec![1.0, 1.0]).expect("x");
+    let model =
+        LogisticModel::fit_weighted_counts(&x, &[u64::MAX, 0], &[0, 1], 1.0, 50).expect("fit");
+    let p = model.predict_proba(&[1.0]).expect("proba");
+    assert!(p.is_finite() && p > 0.999_999);
+    assert!(model.weights[0].is_finite() && model.weights[0] > 0.0);
+}
+
+#[test]
 fn bitset_apriori_mines_expected_rules_and_validates_config() {
     let tx = vec![vec![1, 2, 3], vec![1, 2, 3], vec![1, 2], vec![2, 3], vec![]];
     let cfg = MinerConfig {
