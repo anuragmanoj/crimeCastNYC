@@ -51,14 +51,16 @@ fn logistic_weighted_counts_match_expanded_rows_exactly() {
     let mut labels = Vec::new();
     for i in 0..3 {
         let r = x_compact.row(i);
-        for _ in 0..pos[i] {
+        let p_n = pos[i] as usize;
+        let n_n = neg[i] as usize;
+        for _ in 0..p_n {
             rows.extend_from_slice(r);
-            labels.push(1u8);
         }
-        for _ in 0..neg[i] {
+        labels.resize(labels.len() + p_n, 1u8);
+        for _ in 0..n_n {
             rows.extend_from_slice(r);
-            labels.push(0u8);
         }
+        labels.resize(labels.len() + n_n, 0u8);
     }
     let x_expanded = Matrix::from_vec(labels.len(), 2, rows).expect("expanded");
     let direct = LogisticModel::fit(&x_expanded, &labels, 0.5, 50).expect("direct");
