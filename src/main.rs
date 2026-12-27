@@ -104,8 +104,13 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<CliArgs, String
 }
 
 fn next_val<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Result<String, String> {
-    iter.next()
-        .ok_or_else(|| format!("missing value for {flag}"))
+    let val = iter
+        .next()
+        .ok_or_else(|| format!("missing value for {flag}"))?;
+    if val.starts_with("--") || val == "-h" {
+        return Err(format!("missing value for {flag} before {val}"));
+    }
+    Ok(val)
 }
 
 fn parse_num<T: std::str::FromStr>(raw: &str, name: &str) -> Result<T, String> {

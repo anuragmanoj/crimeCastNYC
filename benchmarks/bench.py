@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -9,10 +10,22 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_finite_num(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
 def find_binary(explicit: str | None = None) -> Path:
     """Locates the compiled crimecast executable."""
     if explicit:
-        path = Path(explicit)
+        path = Path(explicit).resolve()
         if not path.is_file():
             raise FileNotFoundError(f"binary not found: {path}")
         return path
@@ -21,7 +34,7 @@ def find_binary(explicit: str | None = None) -> Path:
         REPO_ROOT / "target" / "debug" / "crimecast",
     ):
         if candidate.is_file():
-            return candidate
+            return candidate.resolve()
     raise FileNotFoundError("crimecast binary not built; run cargo build first")
 
 
@@ -91,45 +104,43 @@ def validate_schema(cmd: str, payload: dict[str, Any]) -> None:
     if payload.get("command") != cmd:
         raise ValueError(f"expected command={cmd!r}, got {payload.get('command')!r}")
     for key in ("total_records", "rejected_records"):
-        if not isinstance(payload.get(key), int):
+        if not _is_int(payload.get(key)):
             raise ValueError(f"missing or non-int {key}")
-    if not isinstance(payload.get("elapsed_ms"), (int, float)):
-        raise ValueError("missing or non-numeric elapsed_ms")
+    if not _is_finite_num(payload.get("elapsed_ms")):
+        raise ValueError("missing or non-finite elapsed_ms")
 
     if cmd == "ingest":
-        if not isinstance(payload.get("cell_count"), int):
+        if not _is_int(payload.get("cell_count")):
             raise ValueError("ingest missing cell_count")
         cells = payload.get("cells")
         if not isinstance(cells, list):
             raise ValueError("ingest missing cells list")
         for cell in cells:
             for field in ("precinct", "hour_bucket", "count", "high_priority_count"):
-                if not isinstance(cell.get(field), int):
+                if not _is_int(cell.get(field)):
                     raise ValueError(f"invalid cell.{field}")
             if not isinstance(cell.get("categories"), list):
                 raise ValueError("invalid cell.categories")
 
     if cmd in ("forecast", "bench"):
         for key in ("cell_count", "logistic_iterations"):
-            if not isinstance(payload.get(key), int):
+            if not _is_int(payload.get(key)):
                 raise ValueError(f"{cmd} missing {key}")
         for key in ("ridge_weights", "logistic_weights", "forecasts"):
             if not isinstance(payload.get(key), list):
                 raise ValueError(f"{cmd} missing {key}")
         for item in payload["forecasts"]:
-            if not isinstance(item.get("precinct"), int) or not isinstance(
-                item.get("hour_bucket"), int
-            ):
+            if not _is_int(item.get("precinct")) or not _is_int(item.get("hour_bucket")):
                 raise ValueError("invalid forecast cell key")
             vol = item.get("predicted_volume")
             prob = item.get("high_priority_prob")
-            if not isinstance(vol, (int, float)) or vol < 0.0:
+            if not _is_finite_num(vol) or vol < 0.0:
                 raise ValueError("invalid predicted_volume")
-            if not isinstance(prob, (int, float)) or not (0.0 <= prob <= 1.0):
+            if not _is_finite_num(prob) or not (0.0 <= prob <= 1.0):
                 raise ValueError("invalid high_priority_prob")
 
     if cmd in ("mine", "bench"):
-        if cmd == "mine" and not isinstance(payload.get("transaction_count"), int):
+        if cmd == "mine" and not _is_int(payload.get("transaction_count")):
             raise ValueError("mine missing transaction_count")
         rules = payload.get("rules")
         if not isinstance(rules, list):
@@ -137,11 +148,9 @@ def validate_schema(cmd: str, payload: dict[str, Any]) -> None:
         for rule in rules:
             if not isinstance(rule.get("antecedent"), list):
                 raise ValueError("invalid rule.antecedent")
-            if not isinstance(rule.get("consequent"), int) or not isinstance(
-                rule.get("count"), int
-            ):
+            if not _is_int(rule.get("consequent")) or not _is_int(rule.get("count")):
                 raise ValueError("invalid rule integer fields")
             for field in ("support", "confidence"):
                 val = rule.get(field)
-                if not isinstance(val, (int, float)) or not (0.0 <= val <= 1.0):
+                if not _is_finite_num(val) or not (0.0 <= val <= 1.0):
                     raise ValueError(f"invalid rule.{field}")

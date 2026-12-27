@@ -96,6 +96,51 @@ class TestCliSchema(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             bench.run_cli("ingest", binary=self.binary, stdin_text=bad_payload, strict=True)
 
+    def test_rejects_flag_as_path_and_malformed_schema(self) -> None:
+        proc = subprocess.run(
+            [str(self.binary), "--cmd", "ingest", "--output", "--strict"],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("missing value for --output", proc.stderr)
+
+        with self.assertRaises(ValueError):
+            bench.validate_schema(
+                "ingest",
+                {
+                    "command": "ingest",
+                    "total_records": True,
+                    "rejected_records": 0,
+                    "elapsed_ms": 0.1,
+                    "cell_count": 0,
+                    "cells": [],
+                },
+            )
+        with self.assertRaises(ValueError):
+            bench.validate_schema(
+                "forecast",
+                {
+                    "command": "forecast",
+                    "total_records": 1,
+                    "rejected_records": 0,
+                    "elapsed_ms": 0.1,
+                    "cell_count": 1,
+                    "logistic_iterations": 1,
+                    "ridge_weights": [],
+                    "logistic_weights": [],
+                    "forecasts": [
+                        {
+                            "precinct": 1,
+                            "hour_bucket": 0,
+                            "predicted_volume": float("nan"),
+                            "high_priority_prob": 0.5,
+                        }
+                    ],
+                },
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
