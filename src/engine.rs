@@ -13,6 +13,8 @@ use crate::mining::{mine_rules, AssociationRule, MinerConfig, MiningError};
 
 /// Base UTC epoch (2024-01-01T00:00:00Z) used for synthetic benchmark records.
 pub const SYNTHETIC_BASE_EPOCH_S: i64 = 1_704_067_200;
+/// Maximum allowed NDJSON chunk size to prevent unbounded pre-allocation.
+pub const MAX_CHUNK_SIZE: usize = 1_048_576;
 
 /// Policy governing malformed or invariant-violating NDJSON lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,8 +58,10 @@ impl EngineConfig {
         if self.threads == 0 {
             return Err(EngineError::InvalidConfig("threads must be >= 1"));
         }
-        if self.chunk_size == 0 {
-            return Err(EngineError::InvalidConfig("chunk_size must be >= 1"));
+        if self.chunk_size == 0 || self.chunk_size > MAX_CHUNK_SIZE {
+            return Err(EngineError::InvalidConfig(
+                "chunk_size must be in 1..=1048576",
+            ));
         }
         if !self.lambda_ridge.is_finite() || self.lambda_ridge <= 0.0 {
             return Err(EngineError::InvalidConfig("lambda_ridge must be > 0"));
@@ -161,6 +165,7 @@ pub struct BenchOutput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineError {
     InvalidConfig(&'static str),
+    InvalidCellStats(GridCell),
     Io(String),
     RejectedRecord { line: usize, reason: String },
     Domain(DomainError),
@@ -174,6 +179,11 @@ impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EngineError::InvalidConfig(msg) => write!(f, "invalid config: {msg}"),
+            EngineError::InvalidCellStats(cell) => write!(
+                f,
+                "invalid cell stats for precinct {} hour {}: high_priority_count exceeds count",
+                cell.precinct, cell.hour_bucket
+            ),
             EngineError::Io(msg) => write!(f, "io error: {msg}"),
             EngineError::RejectedRecord { line, reason } => {
                 write!(f, "rejected record at line {line}: {reason}")
@@ -226,20 +236,38 @@ pub fn aggregate_ndjson<R: BufRead>(
 ) -> Result<AggregatedDataset, EngineError> {
     config.validate()?;
     let mut merged = AggregatedDataset::default();
-    let mut chunk: Vec<(usize, String)> = Vec::with_capacity(config.chunk_size);
+    let mut chunk: Vec<(usize, String)> = Vec::new();
+    chunk
+        .try_reserve_exact(config.chunk_size.min(65_536))
+        .map_err(|_| EngineError::InvalidConfig("chunk_size exceeds available memory"))?;
     let mut line_no = 0usize;
-    let mut buf = String::new();
+    let mut raw_buf: Vec<u8> = Vec::new();
 
     loop {
-        buf.clear();
+        raw_buf.clear();
         let bytes = reader
-            .read_line(&mut buf)
+            .read_until(b'\n', &mut raw_buf)
             .map_err(|e| EngineError::Io(e.to_string()))?;
         if bytes == 0 {
             break;
         }
         line_no += 1;
-        let trimmed = buf.trim();
+        let line_str = match std::str::from_utf8(&raw_buf) {
+            Ok(s) => s,
+            Err(err) => match config.policy {
+                InvalidRecordPolicy::SkipAndCount => {
+                    merged.rejected_records = merged.rejected_records.saturating_add(1);
+                    continue;
+                }
+                InvalidRecordPolicy::Reject => {
+                    return Err(EngineError::RejectedRecord {
+                        line: line_no,
+                        reason: format!("invalid utf-8: {err}"),
+                    });
+                }
+            },
+        };
+        let trimmed = line_str.trim();
         if trimmed.is_empty() {
             continue;
         }
@@ -274,22 +302,25 @@ pub fn aggregate_records(
 
     let slice_len = records.len().div_ceil(workers);
     let partials: Vec<Result<AggregatedDataset, EngineError>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = records
-            .chunks(slice_len)
-            .enumerate()
-            .map(|(chunk_idx, chunk)| {
-                let offset = chunk_idx * slice_len;
-                scope.spawn(move || aggregate_record_slice(chunk, offset, config.policy))
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| {
-                h.join()
-                    .map_err(|_| EngineError::Io("worker thread panicked".into()))?
-            })
-            .collect()
-    });
+        let mut handles = Vec::with_capacity(workers);
+        for (chunk_idx, chunk) in records.chunks(slice_len).enumerate() {
+            let offset = chunk_idx * slice_len;
+            let handle = std::thread::Builder::new()
+                .spawn_scoped(scope, move || {
+                    aggregate_record_slice(chunk, offset, config.policy)
+                })
+                .map_err(|e| EngineError::Io(format!("failed to spawn worker thread: {e}")))?;
+            handles.push(handle);
+        }
+        let mut out = Vec::with_capacity(handles.len());
+        for h in handles {
+            let res = h
+                .join()
+                .map_err(|_| EngineError::Io("worker thread panicked".into()))?;
+            out.push(res);
+        }
+        Ok::<_, EngineError>(out)
+    })?;
 
     let mut merged = AggregatedDataset::default();
     let mut earliest_reject: Option<(usize, String)> = None;
@@ -326,10 +357,13 @@ pub fn run_forecast(
     let mut cells = Vec::with_capacity(n);
 
     for (&cell, stats) in &dataset.cells {
+        if stats.high_priority_count > stats.count {
+            return Err(EngineError::InvalidCellStats(cell));
+        }
         x_data.extend_from_slice(&build_cell_features(cell.precinct, cell.hour_bucket));
         y_vol.push(stats.count as f64);
         pos.push(stats.high_priority_count);
-        neg.push(stats.count.saturating_sub(stats.high_priority_count));
+        neg.push(stats.count - stats.high_priority_count);
         cells.push(cell);
     }
 
@@ -450,18 +484,22 @@ fn aggregate_line_chunk(
 
     let slice_len = lines.len().div_ceil(workers);
     let partials: Vec<Result<AggregatedDataset, EngineError>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = lines
-            .chunks(slice_len)
-            .map(|slice| scope.spawn(move || parse_lines_slice(slice, config.policy)))
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| {
-                h.join()
-                    .map_err(|_| EngineError::Io("worker thread panicked".into()))?
-            })
-            .collect()
-    });
+        let mut handles = Vec::with_capacity(workers);
+        for slice in lines.chunks(slice_len) {
+            let handle = std::thread::Builder::new()
+                .spawn_scoped(scope, move || parse_lines_slice(slice, config.policy))
+                .map_err(|e| EngineError::Io(format!("failed to spawn worker thread: {e}")))?;
+            handles.push(handle);
+        }
+        let mut out = Vec::with_capacity(handles.len());
+        for h in handles {
+            let res = h
+                .join()
+                .map_err(|_| EngineError::Io("worker thread panicked".into()))?;
+            out.push(res);
+        }
+        Ok::<_, EngineError>(out)
+    })?;
 
     let mut merged = AggregatedDataset::default();
     let mut earliest_reject: Option<(usize, String)> = None;
