@@ -97,6 +97,8 @@ pub enum DomainError {
     TimestampOutOfBounds(i64),
     InvalidPriority(String),
     NonFiniteValue(&'static str),
+    ProbabilityOutOfBounds(String),
+    NegativeVolume(String),
 }
 
 impl fmt::Display for DomainError {
@@ -123,6 +125,12 @@ impl fmt::Display for DomainError {
             }
             DomainError::InvalidPriority(v) => write!(f, "invalid priority: {v}"),
             DomainError::NonFiniteValue(field) => write!(f, "{field} must be finite"),
+            DomainError::ProbabilityOutOfBounds(v) => {
+                write!(f, "high_priority_prob {v} outside [0.0, 1.0]")
+            }
+            DomainError::NegativeVolume(v) => {
+                write!(f, "predicted_volume {v} must be non-negative")
+            }
         }
     }
 }
@@ -157,10 +165,20 @@ impl IncidentRecord {
 }
 
 impl ForecastResult {
-    /// Validates that forecast outputs are finite and probability-bounded.
+    /// Validates that forecast outputs are finite, non-negative, and probability-bounded.
     pub fn validate(&self) -> Result<(), DomainError> {
         validate_finite(self.predicted_volume, "predicted_volume")?;
+        if self.predicted_volume < 0.0 {
+            return Err(DomainError::NegativeVolume(
+                self.predicted_volume.to_string(),
+            ));
+        }
         validate_finite(self.high_priority_prob, "high_priority_prob")?;
+        if !(0.0..=1.0).contains(&self.high_priority_prob) {
+            return Err(DomainError::ProbabilityOutOfBounds(
+                self.high_priority_prob.to_string(),
+            ));
+        }
         Ok(())
     }
 }

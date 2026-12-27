@@ -99,6 +99,49 @@ fn rejects_timestamp_bounds_and_non_finite_values() {
         bad_forecast.validate(),
         Err(DomainError::NonFiniteValue("predicted_volume"))
     );
+
+    let cell = valid_record().grid_cell();
+    assert!(ForecastResult {
+        cell,
+        predicted_volume: 0.0,
+        high_priority_prob: 0.0,
+    }
+    .validate()
+    .is_ok());
+    assert!(ForecastResult {
+        cell,
+        predicted_volume: 3.5,
+        high_priority_prob: 1.0,
+    }
+    .validate()
+    .is_ok());
+    assert!(matches!(
+        ForecastResult {
+            cell,
+            predicted_volume: 1.0,
+            high_priority_prob: -0.01,
+        }
+        .validate(),
+        Err(DomainError::ProbabilityOutOfBounds(_))
+    ));
+    assert!(matches!(
+        ForecastResult {
+            cell,
+            predicted_volume: 1.0,
+            high_priority_prob: 1.01,
+        }
+        .validate(),
+        Err(DomainError::ProbabilityOutOfBounds(_))
+    ));
+    assert!(matches!(
+        ForecastResult {
+            cell,
+            predicted_volume: -0.5,
+            high_priority_prob: 0.5,
+        }
+        .validate(),
+        Err(DomainError::NegativeVolume(_))
+    ));
 }
 
 #[test]
