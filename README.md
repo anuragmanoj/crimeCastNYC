@@ -43,8 +43,8 @@ Measured on `macOS-27.2.1-arm64-arm-64bit` with Python `3.12.7` and `threads=4` 
 
 | Metric | Rust CLI (`--release`) | Pure Python | Ratio |
 | --- | ---: | ---: | ---: |
-| Wall time (ms) | 117.94 | 345.03 | 2.93x faster |
-| Peak RSS (KiB) | 10144.0 | 26048.0 | 2.57x |
+| Wall time (ms) | 45.05 | 302.93 | 6.72x faster |
+| Peak RSS (KiB) | 10576.0 | 26096.0 | 2.47x |
 
 Parity check: max `ridge_weights` diff `5.070e-13`, max `logistic_weights` diff `4.784e-13`, max `predicted_volume` diff `5.116e-13`, max `high_priority_prob` diff `4.997e-13`, and exact match on all `462` mined rules.
 

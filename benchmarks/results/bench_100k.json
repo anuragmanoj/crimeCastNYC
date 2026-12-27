@@ -6,15 +6,15 @@
   "platform": "macOS-27.2.1-arm64-arm-64bit",
   "python_version": "3.12.7",
   "rust": {
-    "wall_time_ms": 117.936,
-    "peak_rss_kb": 10144.0
+    "wall_time_ms": 45.048,
+    "peak_rss_kb": 10576.0
   },
   "python": {
-    "wall_time_ms": 345.028,
-    "peak_rss_kb": 26048.0
+    "wall_time_ms": 302.925,
+    "peak_rss_kb": 26096.0
   },
-  "speedup_x": 2.93,
-  "rss_ratio_x": 2.57,
+  "speedup_x": 6.72,
+  "rss_ratio_x": 2.47,
   "parity": {
     "max_ridge_weight_diff": 5.07038855346309e-13,
     "max_logistic_weight_diff": 4.783812235231721e-13,

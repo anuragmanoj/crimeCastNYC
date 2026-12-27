@@ -5,8 +5,8 @@
 
 | Metric | Rust CLI (`--release`) | Pure Python | Ratio |
 | --- | ---: | ---: | ---: |
-| Wall time (ms) | 117.94 | 345.03 | 2.93x faster |
-| Peak RSS (KiB) | 10144.0 | 26048.0 | 2.57x |
+| Wall time (ms) | 45.05 | 302.93 | 6.72x faster |
+| Peak RSS (KiB) | 10576.0 | 26096.0 | 2.47x |
 
 ## Parity Verification
 
