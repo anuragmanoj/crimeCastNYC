@@ -65,6 +65,8 @@ fn logistic_weighted_counts_match_expanded_rows_exactly() {
     let x_expanded = Matrix::from_vec(labels.len(), 2, rows).expect("expanded");
     let direct = LogisticModel::fit(&x_expanded, &labels, 0.5, 50).expect("direct");
 
+    assert_eq!(weighted.weights.len(), 2);
+    assert_eq!(direct.weights.len(), 2);
     for (wa, wb) in weighted.weights.iter().zip(direct.weights.iter()) {
         assert!((wa - wb).abs() < 1e-11);
     }

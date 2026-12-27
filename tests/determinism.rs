@@ -60,10 +60,21 @@ fn parallel_reject_reports_earliest_global_line() {
     let err = aggregate_ndjson(Cursor::new(ndjson.as_bytes()), &cfg).expect_err("reject");
     assert!(matches!(err, EngineError::RejectedRecord { line: 16, .. }));
 
+    let cross_chunk_cfg = EngineConfig {
+        chunk_size: 10,
+        ..cfg
+    };
+    let cross_err =
+        aggregate_ndjson(Cursor::new(ndjson.as_bytes()), &cross_chunk_cfg).expect_err("cross");
+    assert!(matches!(
+        cross_err,
+        EngineError::RejectedRecord { line: 16, .. }
+    ));
+
     let mut bad_records = records;
     bad_records[20].precinct = 0;
     bad_records[200].precinct = 0;
-    let rec_err = aggregate_records(&bad_records, &cfg).expect_err("reject record");
+    let rec_err = aggregate_records(&bad_records, &cross_chunk_cfg).expect_err("reject record");
     assert!(matches!(
         rec_err,
         EngineError::RejectedRecord { line: 21, .. }

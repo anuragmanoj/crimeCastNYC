@@ -63,6 +63,13 @@ fn multi_word_bitset_matches_exact_counts_across_150_transactions() {
         .expect("10,20->30");
     assert_eq!(triple.count, 90);
     assert!((triple.confidence - 0.75).abs() < 1e-12);
+
+    let trailing = rules
+        .iter()
+        .find(|r| r.antecedent == vec![30] && r.consequent == 10)
+        .expect("30->10");
+    assert_eq!(trailing.count, 90);
+    assert!((trailing.confidence - 0.75).abs() < 1e-12);
 }
 
 #[test]
