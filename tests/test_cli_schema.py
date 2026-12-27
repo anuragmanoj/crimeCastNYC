@@ -141,6 +141,41 @@ class TestCliSchema(unittest.TestCase):
                 },
             )
 
+    def test_verify_parity_rejects_nan_swapped_keys_and_rule_metric_drift(self) -> None:
+        base = {
+            "total_records": 2,
+            "rejected_records": 0,
+            "cell_count": 2,
+            "ridge_weights": [1.0],
+            "logistic_weights": [0.5],
+            "forecasts": [
+                {"precinct": 1, "hour_bucket": 10, "predicted_volume": 2.0, "high_priority_prob": 0.4},
+                {"precinct": 2, "hour_bucket": 10, "predicted_volume": 2.0, "high_priority_prob": 0.4},
+            ],
+            "rules": [
+                {"antecedent": [1], "consequent": 2, "count": 2, "support": 1.0, "confidence": 1.0}
+            ],
+        }
+        nan_case = json.loads(json.dumps(base))
+        nan_case["ridge_weights"] = [float("nan")]
+        with self.assertRaises(AssertionError):
+            bench.verify_parity(base, nan_case)
+
+        inf_case = json.loads(json.dumps(base))
+        inf_case["logistic_weights"] = [float("inf")]
+        with self.assertRaises(AssertionError):
+            bench.verify_parity(base, inf_case)
+
+        swapped = json.loads(json.dumps(base))
+        swapped["forecasts"] = list(reversed(swapped["forecasts"]))
+        with self.assertRaises(AssertionError):
+            bench.verify_parity(base, swapped)
+
+        drifted = json.loads(json.dumps(base))
+        drifted["rules"][0]["confidence"] = 0.5
+        with self.assertRaises(AssertionError):
+            bench.verify_parity(base, drifted)
+
 
 if __name__ == "__main__":
     unittest.main()
