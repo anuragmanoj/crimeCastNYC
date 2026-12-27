@@ -106,12 +106,14 @@ impl Matrix {
         let mut out = Matrix::zeros(self.rows, rhs.cols)?;
         for r in 0..self.rows {
             let a_row = self.row(r);
-            for k in 0..self.cols {
-                let a_rk = a_row[k];
+            let out_start = r * rhs.cols;
+            for (k, &a_rk) in a_row.iter().enumerate() {
                 let b_row = rhs.row(k);
-                let out_start = r * rhs.cols;
-                for c in 0..rhs.cols {
-                    out.data[out_start + c] += a_rk * b_row[c];
+                for (dst, &b_kc) in out.data[out_start..out_start + rhs.cols]
+                    .iter_mut()
+                    .zip(b_row.iter())
+                {
+                    *dst += a_rk * b_kc;
                 }
             }
         }
@@ -148,10 +150,9 @@ impl Matrix {
         let mut out = Matrix::zeros(d, d)?;
         for r in 0..self.rows {
             let row = self.row(r);
-            for i in 0..d {
-                let ri = row[i];
-                for j in i..d {
-                    out.add_assign(i, j, ri * row[j]);
+            for (i, &ri) in row.iter().enumerate() {
+                for (j, &rj) in row.iter().enumerate().skip(i) {
+                    out.add_assign(i, j, ri * rj);
                 }
             }
         }
@@ -176,10 +177,10 @@ impl Matrix {
                 continue;
             }
             let row = self.row(r);
-            for i in 0..d {
-                let wri = w * row[i];
-                for j in i..d {
-                    out.add_assign(i, j, wri * row[j]);
+            for (i, &ri) in row.iter().enumerate() {
+                let wri = w * ri;
+                for (j, &rj) in row.iter().enumerate().skip(i) {
+                    out.add_assign(i, j, wri * rj);
                 }
             }
         }
