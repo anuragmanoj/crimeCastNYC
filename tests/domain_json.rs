@@ -122,10 +122,8 @@ fn ndjson_roundtrip_preserves_large_u64_id_and_ignores_extra_text() {
     write_incident_ndjson(&rec, &mut line).expect("serialize");
     assert_eq!(parse_incident_ndjson_line(&line).expect("parse"), rec);
 
-    let with_extra = format!(
-        "{{\"id\":1,\"ts_epoch_s\":1704067200,\"precinct\":1,\"lat_e5\":4075000,\"lon_e5\":-7399000,\"category\":2,\"priority\":0,\"caller_notes\":\"redacted\"}}"
-    );
-    let parsed = parse_incident_ndjson_line(&with_extra).expect("ignore extra fields");
+    let with_extra = "{\"id\":1,\"ts_epoch_s\":1704067200,\"precinct\":1,\"lat_e5\":4075000,\"lon_e5\":-7399000,\"category\":2,\"priority\":0,\"caller_notes\":\"redacted\"}";
+    let parsed = parse_incident_ndjson_line(with_extra).expect("ignore extra fields");
     assert_eq!(parsed.priority, Priority::Low);
     assert_eq!(parsed.category, 2);
 }
