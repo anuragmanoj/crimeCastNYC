@@ -209,8 +209,8 @@ def _measure_python_isolated(
         f"    min_confidence={args.min_confidence!r},\n"
         f"    max_itemset_len={args.max_itemset_len!r},\n"
         ")\n"
-        "dt = (time.perf_counter() - t0) * 1000.0\n"
         "Path(sys.argv[2]).write_text(json.dumps(res), encoding='utf-8')\n"
+        "dt = (time.perf_counter() - t0) * 1000.0\n"
         "rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss\n"
         "rss_kb = rss / 1024.0 if sys.platform == 'darwin' else float(rss)\n"
         "print(json.dumps({'wall_time_ms': dt, 'peak_rss_kb': rss_kb}))\n"
@@ -240,7 +240,19 @@ def verify_parity(
     def max_diff(xs: list[float], ys: list[float], name: str) -> float:
         if len(xs) != len(ys):
             raise AssertionError(f"length mismatch on {name}: {len(xs)} vs {len(ys)}")
-        return max((abs(a - b) for a, b in zip(xs, ys)), default=0.0)
+        worst = 0.0
+        for a, b in zip(xs, ys):
+            if not _is_finite_num(a) or not _is_finite_num(b):
+                raise AssertionError(f"non-finite value in {name}: {a!r} vs {b!r}")
+            diff = abs(float(a) - float(b))
+            if diff > worst:
+                worst = diff
+        return worst
+
+    rust_keys = [(f["precinct"], f["hour_bucket"]) for f in rust_out["forecasts"]]
+    py_keys = [(f["precinct"], f["hour_bucket"]) for f in py_out["forecasts"]]
+    if rust_keys != py_keys:
+        raise AssertionError("forecast cell key ordering mismatch")
 
     ridge_diff = max_diff(rust_out["ridge_weights"], py_out["ridge_weights"], "ridge_weights")
     log_diff = max_diff(
@@ -262,12 +274,21 @@ def verify_parity(
             f"parity exceeded {tol}: ridge={ridge_diff}, log={log_diff}, pred={max_pred_diff}"
         )
 
-    rust_rules = [(r["antecedent"], r["consequent"], r["count"]) for r in rust_out["rules"]]
-    py_rules = [(r["antecedent"], r["consequent"], r["count"]) for r in py_out["rules"]]
-    if rust_rules != py_rules:
-        raise AssertionError(
-            f"rule mismatch: rust={len(rust_rules)} rules vs py={len(py_rules)} rules"
-        )
+    rust_rules = rust_out["rules"]
+    py_rules = py_out["rules"]
+    if len(rust_rules) != len(py_rules):
+        raise AssertionError(f"rule mismatch: rust={len(rust_rules)} vs py={len(py_rules)}")
+    for rr, pr in zip(rust_rules, py_rules):
+        if (rr["antecedent"], rr["consequent"], rr["count"]) != (
+            pr["antecedent"],
+            pr["consequent"],
+            pr["count"],
+        ):
+            raise AssertionError(f"rule structure mismatch: {rr} vs {pr}")
+        for metric in ("support", "confidence"):
+            rv, pv = rr[metric], pr[metric]
+            if not _is_finite_num(rv) or not _is_finite_num(pv) or abs(float(rv) - float(pv)) > tol:
+                raise AssertionError(f"rule {metric} mismatch: {rv} vs {pv}")
     return {
         "max_ridge_weight_diff": ridge_diff,
         "max_logistic_weight_diff": log_diff,
