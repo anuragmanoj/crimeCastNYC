@@ -1,0 +1,22 @@
+[package]
+name = "crimecast_core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Clean-room spatio-temporal forecasting and co-occurrence mining engine for NYC incident data"
+rust-version = "1.75"
+
+[lib]
+name = "crimecast_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "crimecast"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
