@@ -1,0 +1,11 @@
+{
+  "project": "crimeCastNYC",
+  "version": "0.1.0",
+  "passes": false,
+  "verify_cmd": "cargo test --release && python3 benchmarks/bench.py --rows 100000 --verify-parity",
+  "metrics": {
+    "primary": "wall_time_ms (Rust CLI vs pure-Python baseline on 100k synthetic 911 records)",
+    "secondary": "peak_rss_kb",
+    "parity_tolerance": "1e-6 max abs diff on predictions; exact match on mined rules"
+  }
+}
