@@ -1,4 +1,4 @@
-use std::io::Cursor;
+use std::io::{self, BufRead, Cursor, Read};
 
 use crimecast_core::{
     aggregate_ndjson, axpy, cholesky_decompose, cholesky_solve, dot, generate_synthetic_records,
@@ -259,4 +259,60 @@ fn domain_solver_and_miner_boundary_fuzzing_never_panics() {
     for line in hostile_lines {
         assert!(parse_incident_ndjson_line(line).is_err());
     }
+}
+
+struct InterruptedBufReader {
+    data: Vec<u8>,
+    pos: usize,
+    interrupted_once: bool,
+}
+
+impl Read for InterruptedBufReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let slice = self.fill_buf()?;
+        let n = slice.len().min(buf.len());
+        buf[..n].copy_from_slice(&slice[..n]);
+        self.consume(n);
+        Ok(n)
+    }
+}
+
+impl BufRead for InterruptedBufReader {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.pos >= self.data.len() {
+            return Ok(&[]);
+        }
+        if self.pos > 0 && !self.interrupted_once {
+            self.interrupted_once = true;
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "eintr"));
+        }
+        let end = (self.pos + 16).min(self.data.len());
+        Ok(&self.data[self.pos..end])
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.pos = (self.pos + amt).min(self.data.len());
+    }
+}
+
+#[test]
+fn bounded_line_reader_retries_on_interrupted_mid_line() {
+    let rec = generate_synthetic_records(1, 7)[0];
+    let mut line = String::new();
+    write_incident_ndjson(&rec, &mut line).expect("write");
+    line.push('\n');
+
+    let reader = InterruptedBufReader {
+        data: line.into_bytes(),
+        pos: 0,
+        interrupted_once: false,
+    };
+    let cfg = EngineConfig {
+        threads: 1,
+        policy: InvalidRecordPolicy::Reject,
+        ..EngineConfig::default()
+    };
+    let agg = aggregate_ndjson(reader, &cfg).expect("retry interrupted");
+    assert_eq!(agg.total_records, 1);
+    assert_eq!(agg.rejected_records, 0);
 }

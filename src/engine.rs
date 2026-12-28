@@ -370,7 +370,10 @@ pub fn run_forecast(
     let cap = n
         .checked_mul(FEATURE_DIM)
         .ok_or(LinalgError::SizeOverflow)?;
-    let mut x_data = Vec::with_capacity(cap);
+    let mut x_data = Vec::new();
+    x_data
+        .try_reserve_exact(cap)
+        .map_err(|_| LinalgError::SizeOverflow)?;
     let mut y_vol = Vec::with_capacity(n);
     let mut pos = Vec::with_capacity(n);
     let mut neg = Vec::with_capacity(n);
@@ -501,7 +504,11 @@ fn read_bounded_line<R: BufRead>(
     let mut total = 0usize;
     let mut truncated = false;
     loop {
-        let available = reader.fill_buf()?;
+        let available = match reader.fill_buf() {
+            Ok(buf) => buf,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
         if available.is_empty() {
             return Ok((total, truncated));
         }
