@@ -98,7 +98,7 @@ impl RidgeModel {
 
         let mut gram = x.gram_matrix()?;
         for i in 0..x.cols() {
-            gram.add_assign(i, i, lambda);
+            gram.add_assign(i, i, lambda)?;
         }
         let rhs = x.transpose_mat_vec(y)?;
         let weights = solve_spd(&gram, &rhs)?;
@@ -229,7 +229,7 @@ impl LogisticModel {
 
             let mut hess = x.weighted_gram_matrix(&hess_diag_weights)?;
             for i in 0..d {
-                hess.add_assign(i, i, lambda);
+                hess.add_assign(i, i, lambda)?;
             }
             let step = solve_spd(&hess, &grad)?;
             let directional = dot(&grad, &step)?;
