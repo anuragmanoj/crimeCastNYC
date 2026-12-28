@@ -14,7 +14,8 @@ pub use domain::{
 pub use engine::{
     aggregate_ndjson, aggregate_records, generate_synthetic_records, run_bench, run_forecast,
     run_mine, AggregatedDataset, BenchOutput, CellStats, EngineConfig, EngineError, ForecastOutput,
-    InvalidRecordPolicy, MineOutput, SYNTHETIC_BASE_EPOCH_S,
+    InvalidRecordPolicy, MineOutput, MAX_CHUNK_SIZE, MAX_LINE_BYTES, MAX_THREADS,
+    SYNTHETIC_BASE_EPOCH_S,
 };
 pub use forecast::{build_cell_features, ForecastError, LogisticModel, RidgeModel, FEATURE_DIM};
 pub use json::{
@@ -25,4 +26,4 @@ pub use linalg::{
     axpy, cholesky_decompose, cholesky_solve, dot, l2_norm, log1p_exp, log_sum_exp, sigmoid,
     solve_spd, LinalgError, Matrix,
 };
-pub use mining::{mine_rules, AssociationRule, MinerConfig, MiningError};
+pub use mining::{mine_rules, AssociationRule, MinerConfig, MiningError, MAX_ITEMSET_LEN};

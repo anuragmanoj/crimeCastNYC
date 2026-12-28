@@ -50,7 +50,7 @@ fn logistic_weighted_counts_match_expanded_rows_exactly() {
     let mut rows = Vec::new();
     let mut labels = Vec::new();
     for i in 0..3 {
-        let r = x_compact.row(i);
+        let r = x_compact.row(i).expect("row");
         let p_n = pos[i] as usize;
         let n_n = neg[i] as usize;
         for _ in 0..p_n {

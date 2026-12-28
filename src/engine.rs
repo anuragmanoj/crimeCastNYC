@@ -15,6 +15,10 @@ use crate::mining::{mine_rules, AssociationRule, MinerConfig, MiningError};
 pub const SYNTHETIC_BASE_EPOCH_S: i64 = 1_704_067_200;
 /// Maximum allowed NDJSON chunk size to prevent unbounded pre-allocation.
 pub const MAX_CHUNK_SIZE: usize = 1_048_576;
+/// Maximum allowed worker thread count to prevent OS thread exhaustion.
+pub const MAX_THREADS: usize = 256;
+/// Maximum allowed byte length for a single NDJSON line (1 MiB).
+pub const MAX_LINE_BYTES: usize = 1_048_576;
 
 /// Policy governing malformed or invariant-violating NDJSON lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,8 +59,8 @@ impl Default for EngineConfig {
 
 impl EngineConfig {
     pub fn validate(&self) -> Result<(), EngineError> {
-        if self.threads == 0 {
-            return Err(EngineError::InvalidConfig("threads must be >= 1"));
+        if self.threads == 0 || self.threads > MAX_THREADS {
+            return Err(EngineError::InvalidConfig("threads must be in 1..=256"));
         }
         if self.chunk_size == 0 || self.chunk_size > MAX_CHUNK_SIZE {
             return Err(EngineError::InvalidConfig(
@@ -245,13 +249,26 @@ pub fn aggregate_ndjson<R: BufRead>(
 
     loop {
         raw_buf.clear();
-        let bytes = reader
-            .read_until(b'\n', &mut raw_buf)
+        let (bytes, truncated) = read_bounded_line(&mut reader, &mut raw_buf, MAX_LINE_BYTES)
             .map_err(|e| EngineError::Io(e.to_string()))?;
         if bytes == 0 {
             break;
         }
         line_no += 1;
+        if truncated {
+            match config.policy {
+                InvalidRecordPolicy::SkipAndCount => {
+                    merged.rejected_records = merged.rejected_records.saturating_add(1);
+                    continue;
+                }
+                InvalidRecordPolicy::Reject => {
+                    return Err(EngineError::RejectedRecord {
+                        line: line_no,
+                        reason: format!("line exceeds maximum length of {MAX_LINE_BYTES} bytes"),
+                    });
+                }
+            }
+        }
         let line_str = match std::str::from_utf8(&raw_buf) {
             Ok(s) => s,
             Err(err) => match config.policy {
@@ -350,7 +367,13 @@ pub fn run_forecast(
     if n == 0 {
         return Err(EngineError::Forecast(ForecastError::EmptyDataset));
     }
-    let mut x_data = Vec::with_capacity(n * FEATURE_DIM);
+    let cap = n
+        .checked_mul(FEATURE_DIM)
+        .ok_or(LinalgError::SizeOverflow)?;
+    let mut x_data = Vec::new();
+    x_data
+        .try_reserve_exact(cap)
+        .map_err(|_| LinalgError::SizeOverflow)?;
     let mut y_vol = Vec::with_capacity(n);
     let mut pos = Vec::with_capacity(n);
     let mut neg = Vec::with_capacity(n);
@@ -379,7 +402,7 @@ pub fn run_forecast(
 
     let mut forecasts = Vec::with_capacity(n);
     for (idx, cell) in cells.into_iter().enumerate() {
-        let row = x.row(idx);
+        let row = x.row(idx)?;
         let result = ForecastResult {
             cell,
             predicted_volume: ridge.predict(row)?,
@@ -471,6 +494,43 @@ pub fn generate_synthetic_records(rows: usize, seed: u64) -> Vec<IncidentRecord>
         });
     }
     records
+}
+
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> std::io::Result<(usize, bool)> {
+    let mut total = 0usize;
+    let mut truncated = false;
+    loop {
+        let available = match reader.fill_buf() {
+            Ok(buf) => buf,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+        if available.is_empty() {
+            return Ok((total, truncated));
+        }
+        let (consume, found_nl) = match available.iter().position(|&b| b == b'\n') {
+            Some(pos) => (pos + 1, true),
+            None => (available.len(), false),
+        };
+        if !truncated {
+            let remaining = max_bytes.saturating_sub(buf.len());
+            if consume <= remaining {
+                buf.extend_from_slice(&available[..consume]);
+            } else {
+                truncated = true;
+                buf.clear();
+            }
+        }
+        total = total.saturating_add(consume);
+        reader.consume(consume);
+        if found_nl {
+            return Ok((total, truncated));
+        }
+    }
 }
 
 fn aggregate_line_chunk(

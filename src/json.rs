@@ -4,6 +4,8 @@ use std::fmt;
 use crate::domain::{validate_finite, DomainError, IncidentRecord, Priority};
 
 const MAX_NESTING_DEPTH: usize = 64;
+/// Maximum integer magnitude representable without precision loss in `f64`.
+const MAX_EXACT_F64_INT: u64 = 1u64 << 53;
 
 /// Minimal JSON value representation with lossless integer storage.
 #[derive(Debug, Clone, PartialEq)]
@@ -92,6 +94,10 @@ impl JsonValue {
         i32::try_from(self.as_i64()?).ok()
     }
 
+    /// Returns this numeric value as a finite `f64`.
+    ///
+    /// Integer variants (`UInt`/`Int`) use standard IEEE-754 conversion, which is
+    /// exact up to `2^53` and rounds larger integers to the nearest representable `f64`.
     pub fn as_f64(&self) -> Option<f64> {
         let v = match self {
             JsonValue::Float(v) => *v,
@@ -100,6 +106,16 @@ impl JsonValue {
             _ => return None,
         };
         v.is_finite().then_some(v)
+    }
+
+    /// Returns this numeric value as a finite `f64`, rejecting integers outside `[-(2^53), 2^53]`.
+    pub fn as_f64_exact(&self) -> Option<f64> {
+        match self {
+            JsonValue::Float(v) => v.is_finite().then_some(*v),
+            JsonValue::UInt(v) if *v <= MAX_EXACT_F64_INT => Some(*v as f64),
+            JsonValue::Int(v) if v.unsigned_abs() <= MAX_EXACT_F64_INT => Some(*v as f64),
+            _ => None,
+        }
     }
 
     pub fn as_str(&self) -> Option<&str> {
@@ -349,6 +365,9 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_array(&mut self, depth: usize) -> Result<JsonValue, JsonError> {
+        if depth > MAX_NESTING_DEPTH {
+            return Err(JsonError::MaxDepthExceeded);
+        }
         self.bump();
         let mut items = Vec::new();
         self.skip_ws();
@@ -369,6 +388,9 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_object(&mut self, depth: usize) -> Result<JsonValue, JsonError> {
+        if depth > MAX_NESTING_DEPTH {
+            return Err(JsonError::MaxDepthExceeded);
+        }
         self.bump();
         let mut map = BTreeMap::new();
         self.skip_ws();

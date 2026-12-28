@@ -9,6 +9,7 @@ pub enum LinalgError {
     EmptyMatrix,
     NotSquare,
     SizeOverflow,
+    IndexOutOfBounds,
     NonFiniteInput,
     NotSymmetric,
     NotPositiveDefinite,
@@ -21,6 +22,7 @@ impl fmt::Display for LinalgError {
             LinalgError::EmptyMatrix => write!(f, "matrix must have non-zero dimensions"),
             LinalgError::NotSquare => write!(f, "matrix must be square"),
             LinalgError::SizeOverflow => write!(f, "matrix dimensions overflow usize"),
+            LinalgError::IndexOutOfBounds => write!(f, "matrix index out of bounds"),
             LinalgError::NonFiniteInput => write!(f, "input contains NaN or Inf"),
             LinalgError::NotSymmetric => write!(f, "matrix must be symmetric"),
             LinalgError::NotPositiveDefinite => write!(f, "matrix is not positive definite"),
@@ -42,11 +44,11 @@ impl Matrix {
     /// Creates a zero-initialized matrix after checking dimensions for overflow.
     pub fn zeros(rows: usize, cols: usize) -> Result<Self, LinalgError> {
         let len = rows.checked_mul(cols).ok_or(LinalgError::SizeOverflow)?;
-        Ok(Self {
-            rows,
-            cols,
-            data: vec![0.0; len],
-        })
+        let mut data = Vec::new();
+        data.try_reserve_exact(len)
+            .map_err(|_| LinalgError::SizeOverflow)?;
+        data.resize(len, 0.0);
+        Ok(Self { rows, cols, data })
     }
 
     /// Creates a matrix from row-major storage, verifying length and finiteness.
@@ -71,28 +73,73 @@ impl Matrix {
         &self.data
     }
 
-    pub fn get(&self, row: usize, col: usize) -> f64 {
-        self.data[row * self.cols + col]
+    fn checked_index(&self, row: usize, col: usize) -> Result<usize, LinalgError> {
+        if row >= self.rows || col >= self.cols {
+            return Err(LinalgError::IndexOutOfBounds);
+        }
+        row.checked_mul(self.cols)
+            .and_then(|base| base.checked_add(col))
+            .ok_or(LinalgError::SizeOverflow)
     }
 
-    pub fn set(&mut self, row: usize, col: usize, value: f64) {
-        self.data[row * self.cols + col] = value;
+    pub fn get(&self, row: usize, col: usize) -> Result<f64, LinalgError> {
+        let idx = self.checked_index(row, col)?;
+        self.data
+            .get(idx)
+            .copied()
+            .ok_or(LinalgError::IndexOutOfBounds)
     }
 
-    pub fn add_assign(&mut self, row: usize, col: usize, delta: f64) {
-        self.data[row * self.cols + col] += delta;
+    pub fn set(&mut self, row: usize, col: usize, value: f64) -> Result<(), LinalgError> {
+        if !value.is_finite() {
+            return Err(LinalgError::NonFiniteInput);
+        }
+        let idx = self.checked_index(row, col)?;
+        let slot = self
+            .data
+            .get_mut(idx)
+            .ok_or(LinalgError::IndexOutOfBounds)?;
+        *slot = value;
+        Ok(())
     }
 
-    pub fn row(&self, row: usize) -> &[f64] {
-        let start = row * self.cols;
-        &self.data[start..start + self.cols]
+    pub fn add_assign(&mut self, row: usize, col: usize, delta: f64) -> Result<(), LinalgError> {
+        if !delta.is_finite() {
+            return Err(LinalgError::NonFiniteInput);
+        }
+        let idx = self.checked_index(row, col)?;
+        let slot = self
+            .data
+            .get_mut(idx)
+            .ok_or(LinalgError::IndexOutOfBounds)?;
+        let next = *slot + delta;
+        if !next.is_finite() {
+            return Err(LinalgError::NonFiniteInput);
+        }
+        *slot = next;
+        Ok(())
+    }
+
+    pub fn row(&self, row: usize) -> Result<&[f64], LinalgError> {
+        if row >= self.rows {
+            return Err(LinalgError::IndexOutOfBounds);
+        }
+        let start = row
+            .checked_mul(self.cols)
+            .ok_or(LinalgError::SizeOverflow)?;
+        let end = start
+            .checked_add(self.cols)
+            .ok_or(LinalgError::SizeOverflow)?;
+        self.data
+            .get(start..end)
+            .ok_or(LinalgError::IndexOutOfBounds)
     }
 
     pub fn transpose(&self) -> Result<Matrix, LinalgError> {
         let mut out = Matrix::zeros(self.cols, self.rows)?;
         for r in 0..self.rows {
             for c in 0..self.cols {
-                out.set(c, r, self.get(r, c));
+                out.set(c, r, self.get(r, c)?)?;
             }
         }
         Ok(out)
@@ -105,18 +152,19 @@ impl Matrix {
         }
         let mut out = Matrix::zeros(self.rows, rhs.cols)?;
         for r in 0..self.rows {
-            let a_row = self.row(r);
-            let out_start = r * rhs.cols;
+            let a_row = self.row(r)?;
+            let out_start = r.checked_mul(rhs.cols).ok_or(LinalgError::SizeOverflow)?;
+            let out_end = out_start
+                .checked_add(rhs.cols)
+                .ok_or(LinalgError::SizeOverflow)?;
             for (k, &a_rk) in a_row.iter().enumerate() {
-                let b_row = rhs.row(k);
-                for (dst, &b_kc) in out.data[out_start..out_start + rhs.cols]
-                    .iter_mut()
-                    .zip(b_row.iter())
-                {
+                let b_row = rhs.row(k)?;
+                for (dst, &b_kc) in out.data[out_start..out_end].iter_mut().zip(b_row.iter()) {
                     *dst += a_rk * b_kc;
                 }
             }
         }
+        validate_finite_slice(&out.data, "mat_mul").map_err(|_| LinalgError::NonFiniteInput)?;
         Ok(out)
     }
 
@@ -127,7 +175,7 @@ impl Matrix {
         }
         let mut out = Vec::with_capacity(self.rows);
         for r in 0..self.rows {
-            out.push(dot(self.row(r), vec)?);
+            out.push(dot(self.row(r)?, vec)?);
         }
         Ok(out)
     }
@@ -139,7 +187,7 @@ impl Matrix {
         }
         let mut out = vec![0.0; self.cols];
         for (r, &scalar) in vec.iter().enumerate() {
-            axpy(scalar, self.row(r), &mut out)?;
+            axpy(scalar, self.row(r)?, &mut out)?;
         }
         Ok(out)
     }
@@ -149,17 +197,17 @@ impl Matrix {
         let d = self.cols;
         let mut out = Matrix::zeros(d, d)?;
         for r in 0..self.rows {
-            let row = self.row(r);
+            let row = self.row(r)?;
             for (i, &ri) in row.iter().enumerate() {
                 for (j, &rj) in row.iter().enumerate().skip(i) {
-                    out.add_assign(i, j, ri * rj);
+                    out.add_assign(i, j, ri * rj)?;
                 }
             }
         }
         for i in 0..d {
             for j in (i + 1)..d {
-                let val = out.get(i, j);
-                out.set(j, i, val);
+                let val = out.get(i, j)?;
+                out.set(j, i, val)?;
             }
         }
         Ok(out)
@@ -170,24 +218,25 @@ impl Matrix {
         if weights.len() != self.rows {
             return Err(LinalgError::ShapeMismatch);
         }
+        validate_finite_slice(weights, "weights").map_err(|_| LinalgError::NonFiniteInput)?;
         let d = self.cols;
         let mut out = Matrix::zeros(d, d)?;
         for (r, &w) in weights.iter().enumerate() {
             if w == 0.0 {
                 continue;
             }
-            let row = self.row(r);
+            let row = self.row(r)?;
             for (i, &ri) in row.iter().enumerate() {
                 let wri = w * ri;
                 for (j, &rj) in row.iter().enumerate().skip(i) {
-                    out.add_assign(i, j, wri * rj);
+                    out.add_assign(i, j, wri * rj)?;
                 }
             }
         }
         for i in 0..d {
             for j in (i + 1)..d {
-                let val = out.get(i, j);
-                out.set(j, i, val);
+                let val = out.get(i, j)?;
+                out.set(j, i, val)?;
             }
         }
         Ok(out)
@@ -203,6 +252,9 @@ pub fn dot(a: &[f64], b: &[f64]) -> Result<f64, LinalgError> {
     for (&x, &y) in a.iter().zip(b.iter()) {
         sum += x * y;
     }
+    if !sum.is_finite() {
+        return Err(LinalgError::NonFiniteInput);
+    }
     Ok(sum)
 }
 
@@ -211,8 +263,15 @@ pub fn axpy(alpha: f64, x: &[f64], y: &mut [f64]) -> Result<(), LinalgError> {
     if x.len() != y.len() {
         return Err(LinalgError::ShapeMismatch);
     }
+    if !alpha.is_finite() {
+        return Err(LinalgError::NonFiniteInput);
+    }
     for (dst, &src) in y.iter_mut().zip(x.iter()) {
-        *dst += alpha * src;
+        let next = *dst + alpha * src;
+        if !next.is_finite() {
+            return Err(LinalgError::NonFiniteInput);
+        }
+        *dst = next;
     }
     Ok(())
 }
@@ -272,7 +331,7 @@ pub fn cholesky_decompose(a: &Matrix) -> Result<Matrix, LinalgError> {
     let n = a.rows;
     for i in 0..n {
         for j in (i + 1)..n {
-            if (a.get(i, j) - a.get(j, i)).abs() > 1e-9 {
+            if (a.get(i, j)? - a.get(j, i)?).abs() > 1e-9 {
                 return Err(LinalgError::NotSymmetric);
             }
         }
@@ -280,17 +339,17 @@ pub fn cholesky_decompose(a: &Matrix) -> Result<Matrix, LinalgError> {
     let mut lower = Matrix::zeros(n, n)?;
     for i in 0..n {
         for j in 0..=i {
-            let mut sum = a.get(i, j);
+            let mut sum = a.get(i, j)?;
             for k in 0..j {
-                sum -= lower.get(i, k) * lower.get(j, k);
+                sum -= lower.get(i, k)? * lower.get(j, k)?;
             }
             if i == j {
                 if !sum.is_finite() || sum <= 0.0 {
                     return Err(LinalgError::NotPositiveDefinite);
                 }
-                lower.set(i, j, sum.sqrt());
+                lower.set(i, j, sum.sqrt())?;
             } else {
-                lower.set(i, j, sum / lower.get(j, j));
+                lower.set(i, j, sum / lower.get(j, j)?)?;
             }
         }
     }
@@ -302,14 +361,15 @@ pub fn cholesky_solve(lower: &Matrix, b: &[f64]) -> Result<Vec<f64>, LinalgError
     if lower.rows != lower.cols || lower.rows != b.len() {
         return Err(LinalgError::ShapeMismatch);
     }
+    validate_finite_slice(b, "b").map_err(|_| LinalgError::NonFiniteInput)?;
     let n = lower.rows;
     let mut y = vec![0.0; n];
     for i in 0..n {
         let mut sum = b[i];
         for (k, &yk) in y.iter().enumerate().take(i) {
-            sum -= lower.get(i, k) * yk;
+            sum -= lower.get(i, k)? * yk;
         }
-        let diag = lower.get(i, i);
+        let diag = lower.get(i, i)?;
         if diag == 0.0 || !diag.is_finite() {
             return Err(LinalgError::NotPositiveDefinite);
         }
@@ -319,9 +379,9 @@ pub fn cholesky_solve(lower: &Matrix, b: &[f64]) -> Result<Vec<f64>, LinalgError
     for i in (0..n).rev() {
         let mut sum = y[i];
         for (k, &xk) in x.iter().enumerate().skip(i + 1) {
-            sum -= lower.get(k, i) * xk;
+            sum -= lower.get(k, i)? * xk;
         }
-        x[i] = sum / lower.get(i, i);
+        x[i] = sum / lower.get(i, i)?;
     }
     Ok(x)
 }

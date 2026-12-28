@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+/// Maximum allowed itemset length to prevent exponential Apriori blowup.
+pub const MAX_ITEMSET_LEN: usize = 16;
+
 /// Configuration for bitset Apriori co-occurrence mining.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MinerConfig {
@@ -17,7 +20,7 @@ impl MinerConfig {
         if !self.min_confidence.is_finite() || !(0.0..=1.0).contains(&self.min_confidence) {
             return Err(MiningError::InvalidMinConfidence);
         }
-        if self.max_itemset_len < 2 {
+        if self.max_itemset_len < 2 || self.max_itemset_len > MAX_ITEMSET_LEN {
             return Err(MiningError::InvalidMaxItemsetLen);
         }
         Ok(())
@@ -49,7 +52,9 @@ impl fmt::Display for MiningError {
             MiningError::InvalidMinConfidence => {
                 write!(f, "min_confidence must be in [0.0, 1.0]")
             }
-            MiningError::InvalidMaxItemsetLen => write!(f, "max_itemset_len must be >= 2"),
+            MiningError::InvalidMaxItemsetLen => {
+                write!(f, "max_itemset_len must be in 2..={MAX_ITEMSET_LEN}")
+            }
         }
     }
 }
